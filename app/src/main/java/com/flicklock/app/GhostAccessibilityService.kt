@@ -2,6 +2,7 @@ package com.flicklock.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +35,7 @@ class GhostAccessibilityService : AccessibilityService() {
 
         fun resetCameraFlag() {
             isCameraOrGalleryActive = false
+            isCameraInUse = false
         }
     }
 
@@ -107,6 +109,10 @@ class GhostAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
 
+        // Сброс только foreground-флага: isCameraInUse/busyCameras восстановятся
+        // через CameraManager.AvailabilityCallback, если камера реально занята.
+        isCameraOrGalleryActive = false
+        
         try {
             cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
             cameraManager.registerAvailabilityCallback(
@@ -193,6 +199,13 @@ class GhostAccessibilityService : AccessibilityService() {
         if (instance == this) {
             instance = null
         }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance == this) {
+            instance = null
+        }
+        return super.onUnbind(intent)
     }
 
     fun lockScreen(): Boolean {

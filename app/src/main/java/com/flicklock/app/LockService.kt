@@ -221,6 +221,12 @@ class LockService : Service(), SensorEventListener {
         if (justLocked) return
 
         // TWIST работает только в портретной ориентации (кино/игры в альбомной — не блокируем)
+        // Жест работает в обеих ориентациях. В альбомной offset больше (телефон
+        // горизонтальнее), поэтому жест требует полного поворота экрана вниз
+        // (effectiveAngle = angleDeg - offset >= 98°), т.е. экран должен быть
+        // параллелен полу. Смотреть видео/играть в таком положении невозможно,
+        // поэтому жест не мешает кино/играм — детекция видео/игр не нужна.
+        // isPortrait оставлен для совместимости сигнатуры (не используется в детекторе).
         val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
         val now = System.currentTimeMillis()
@@ -237,6 +243,25 @@ class LockService : Service(), SensorEventListener {
 
     private fun triggerLock() {
         if (justLocked) return
+
+        val accessibilityService = GhostAccessibilityService.getInstance()
+        if (accessibilityService == null) {
+            Log.e("FlickLock", "Accessibility service not enabled — cannot lock")
+            return  // justLocked не ставим: сервис мёртв, попробуем позже
+        }
+
+        val success = try {
+            accessibilityService.lockScreen()
+        } catch (e: Exception) {
+            Log.e("FlickLock", "lockScreen failed", e)
+            false
+        }
+
+        if (!success) {
+            Log.e("FlickLock", "lockScreen returned false — service may be dead")
+            return  // не ставим justLocked: блокировка не удалась
+        }
+
         justLocked = true
 
         try {
@@ -255,13 +280,7 @@ class LockService : Service(), SensorEventListener {
             }
         } catch (_: Exception) {}
 
-        val accessibilityService = GhostAccessibilityService.getInstance()
-        if (accessibilityService != null) {
-            val success = accessibilityService.lockScreen()
-            if (BuildConfig.DEBUG) Log.d("FlickLock", "Lock via Accessibility: $success")
-        } else {
-            if (BuildConfig.DEBUG) Log.e("FlickLock", "Accessibility service not enabled!")
-        }
+        if (BuildConfig.DEBUG) Log.d("FlickLock", "Lock via Accessibility: true")
     }
 
     private fun createNotificationChannel() {

@@ -121,6 +121,7 @@ class GestureDetector(private val context: Context) {
 
     // ===== Таймеры жеста =====
     private var gestureSinceMs = 0L
+    private var gestureIsFast = false          // фиксируется на старте жеста
     private var resetCandidateSinceMs = 0L
     private var peakSpeed = 0f
 
@@ -255,6 +256,11 @@ class GestureDetector(private val context: Context) {
         }
 
         // 7. Проверка жеста
+        // effectiveAngle = angleDeg - offset — угол от текущей позы.
+        // В альбомной ориентации offset больше (телефон горизонтальнее), поэтому
+        // жест требует большего абсолютного поворота (angleDeg = effectiveAngle + offset).
+        // Это by design: в альбомной жест срабатывает только при экране, параллельном полу,
+        // что физически несовместимо с просмотром видео/игрой. Детекция видео/игр не нужна.
         val effectiveAngle = angleDeg - offset
         val slowThr = minOf(slowAngleThreshold, 180f - offset - 10f)
         val fastThr = minOf(slowThr + FAST_ANGLE_OFFSET, 180f - offset - 15f)  // ограничение сверху
@@ -269,20 +275,28 @@ class GestureDetector(private val context: Context) {
             peakSpeed = 0f
         }
 
-        val isFast = peakSpeed >= FAST_PEAK_SPEED
-        val requiredAngle = if (isFast) fastThr else slowThr
-        val requiredHoldMs = if (isFast) FAST_HOLD_MS else SLOW_HOLD_MS
+        // 7b. На старте жеста фиксируем isFast — иначе requiredHoldMs/requiredAngle
+        //     «скачут» между candidate и gesture (peakSpeed догоняет после старта).
+        val isFastNow = peakSpeed >= FAST_PEAK_SPEED
+        if (gestureSinceMs == 0L) {
+            gestureIsFast = isFastNow
+        }
+        // Если жест уже идёт — gestureIsFast НЕ меняем (фиксация на старте).
+
+        val requiredAngle = if (gestureIsFast) fastThr else slowThr
+        val requiredHoldMs = if (gestureIsFast) FAST_HOLD_MS else SLOW_HOLD_MS
 
         val candidate = effectiveAngle >= requiredAngle &&
                 zDrop >= MIN_Z_DROP &&
-                peakSpeed >= MIN_PEAK_SPEED        
+                peakSpeed >= MIN_PEAK_SPEED
 
         if (candidate) {
             if (gestureSinceMs == 0L) {
                 gestureSinceMs = now
+                gestureIsFast = isFastNow          // ← фиксируем здесь
                 resetCandidateSinceMs = 0L
                 if (BuildConfig.DEBUG && shouldLog()) {
-                    Log.d(TAG, "TWIST candidate (${if (isFast) "fast" else "slow"}): " +
+                    Log.d(TAG, "TWIST candidate (${if (gestureIsFast) "fast" else "slow"}): " +
                             "angle=${"%.1f".format(angleDeg)}°, offset=${"%.1f".format(offset)}°, " +
                             "effective=${"%.1f".format(effectiveAngle)}° (thr=$requiredAngle°), " +
                             "peakSpeed=${"%.0f".format(peakSpeed)}°/s, zDrop=${"%.2f".format(zDrop)}")
@@ -290,16 +304,17 @@ class GestureDetector(private val context: Context) {
             } else if (now - gestureSinceMs >= requiredHoldMs) {
                 if (cooldownPassed()) {
                     if (BuildConfig.DEBUG) {
-                        Log.d(TAG, "Gesture: TWIST (${if (isFast) "fast" else "slow"}), " +
+                        Log.d(TAG, "Gesture: TWIST (${if (gestureIsFast) "fast" else "slow"}), " +
                                 "angle=${"%.1f".format(angleDeg)}°, offset=${"%.1f".format(offset)}°, " +
                                 "effective=${"%.1f".format(effectiveAngle)}°, " +
                                 "peakSpeed=${"%.0f".format(peakSpeed)}°/s, " +
-                                "hold=${now - gestureSinceMs}ms")
+                                "hold=${now - gestureSinceMs}ms, fixedFast=$gestureIsFast")
                     }
                     gestureSinceMs = 0L
+                    gestureIsFast = false
                     resetCandidateSinceMs = 0L
                     peakSpeed = 0f
-                    offset = 0f
+                    // offset НЕ обнуляем — см. патч A
                     return "TWIST"
                 }
             }
@@ -310,9 +325,11 @@ class GestureDetector(private val context: Context) {
                 } else if (now - resetCandidateSinceMs >= RESET_GRACE_MS) {
                     if (BuildConfig.DEBUG && shouldLog()) {
                         Log.d(TAG, "TWIST cancelled: angle=${"%.1f".format(angleDeg)}°, " +
-                                "effective=${"%.1f".format(effectiveAngle)}°, speed=${"%.0f".format(speed)}°/s")
+                                "effective=${"%.1f".format(effectiveAngle)}°, speed=${"%.0f".format(speed)}°/s, " +
+                                "wasFast=$gestureIsFast")
                     }
                     gestureSinceMs = 0L
+                    gestureIsFast = false
                     resetCandidateSinceMs = 0L
                     peakSpeed = 0f
                 }
@@ -339,22 +356,32 @@ class GestureDetector(private val context: Context) {
     }
 
     fun clear() {
+        // Гравитация и сырой вектор — сбрасываем: после SCREEN_OFF сэмплы устарели.
         gravX = 0f; gravY = 0f; gravZ = 0f
         gravInitialized = false
         prevRawNx = 0f; prevRawNy = 0f; prevRawNz = 1f
         prevRawTimestampNs = 0L
         prevAngle = -1f
         prevTimestampNs = 0L
-        offset = 0f
-        offsetPending = false
+
+        // Offset/поза — СОХРАНЯЕМ между SCREEN_OFF/ON:
+        // поза телефона не меняется, а перекалибровка (offsetPending) не успевает
+        // накопить 8 «стабильных» сэмплов сразу после разблокировки.
+        // offsetPending = true ставится в onScreenOn() — перекалибруем при возможности.
+        offsetPending = true
         offsetStableCount = 0
         idleSinceMs = 0L
-        anglePokoy = 0f
-        pokoyInitialized = false
+        // offset, anglePokoy, pokoyInitialized — НЕ трогаем.
+
+        // Таймеры жеста — сбрасываем: жест не должен «переезжать» через SCREEN_OFF.
         gestureSinceMs = 0L
+        gestureIsFast = false
         resetCandidateSinceMs = 0L
         peakSpeed = 0f
-        if (BuildConfig.DEBUG) Log.d(TAG, "clear: all state reset")
+
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "clear: gravity/gesture reset, offset kept=${"%.1f".format(offset)}°")
+        }
     }
 
     fun resetCooldown() {
