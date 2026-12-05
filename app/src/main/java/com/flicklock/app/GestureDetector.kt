@@ -5,7 +5,6 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.telephony.TelephonyManager
-import android.util.Log
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.max
@@ -14,7 +13,6 @@ import kotlin.math.sqrt
 class GestureDetector(private val context: Context) {
 
     companion object {
-        private const val TAG = "FlickLock"
         private const val CALL_CHECK_INTERVAL_MS = 2000L
 
         // ===== Low-pass фильтр =====
@@ -23,7 +21,7 @@ class GestureDetector(private val context: Context) {
         private const val CLEAN_GRAVITY_MAX = 12.2f
 
         // ===== Offset по позе =====
-        private const val OFFSET_MAX = 70f              // было 85° — снижено
+        private const val OFFSET_MAX = 70f
         private const val OFFSET_STABLE_SAMPLES = 8
         private const val OFFSET_IDLE_SPEED = 20f
         private const val OFFSET_IDLE_TIME_MS = 3000L
@@ -121,7 +119,7 @@ class GestureDetector(private val context: Context) {
 
     // ===== Таймеры жеста =====
     private var gestureSinceMs = 0L
-    private var gestureIsFast = false          // фиксируется на старте жеста
+    private var gestureIsFast = false
     private var resetCandidateSinceMs = 0L
     private var peakSpeed = 0f
 
@@ -135,21 +133,16 @@ class GestureDetector(private val context: Context) {
         val t = level.coerceIn(0, 100) / 100f
         slowAngleThreshold = lerp(110f, 70f, t)
         fastAngleThreshold = slowAngleThreshold + FAST_ANGLE_OFFSET
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Twist sensitivity: level=$level, slow=$slowAngleThreshold°, fast=$fastAngleThreshold°")
-        }
+        FlickLog.d { "Twist sensitivity: level=$level, slow=$slowAngleThreshold°, fast=$fastAngleThreshold°" }
     }
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
-    /** Вызывается из LockService при SCREEN_ON. */
     fun onScreenOn() {
         offsetPending = true
         offsetStableCount = 0
         idleSinceMs = 0L
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "onScreenOn: offset pending (${OFFSET_STABLE_SAMPLES} stable samples)")
-        }
+        FlickLog.d { "onScreenOn: offset pending ($OFFSET_STABLE_SAMPLES stable samples)" }
     }
 
     fun onSensorChanged(
@@ -170,14 +163,15 @@ class GestureDetector(private val context: Context) {
 
         // 1. Low-pass фильтр
         if (!gravInitialized) {
-            if (!isCleanGravity) return null
+            // Инициализируемся любым первым сэмплом, даже если телефон движется.
+            // Фильтр низких частот быстро сгладит погрешность.
             gravX = ax; gravY = ay; gravZ = az
             gravInitialized = true
             prevRawNx = ax / magnitude
             prevRawNy = ay / magnitude
             prevRawNz = az / magnitude
             prevRawTimestampNs = actualTimestamp
-            if (BuildConfig.DEBUG) Log.d(TAG, "Gravity initialized: g=($gravX, $gravY, $gravZ), az=$az")
+            FlickLog.d { "Gravity initialized: g=($gravX, $gravY, $gravZ), az=$az" }
             return null
         }
 
@@ -235,9 +229,7 @@ class GestureDetector(private val context: Context) {
                 if (offsetStableCount >= OFFSET_STABLE_SAMPLES) {
                     offset = anglePokoy.coerceAtMost(OFFSET_MAX)
                     offsetPending = false
-                    if (BuildConfig.DEBUG) {
-                        Log.d(TAG, "Offset calibrated: $offset° (stable after $offsetStableCount samples)")
-                    }
+                    FlickLog.d { "Offset calibrated: ${offset.round()}° (stable after $offsetStableCount samples)" }
                 }
             } else {
                 offsetStableCount = 0
@@ -248,26 +240,18 @@ class GestureDetector(private val context: Context) {
         if (!offsetPending && idleSinceMs != 0L && now - idleSinceMs >= OFFSET_IDLE_TIME_MS) {
             val candidate = anglePokoy.coerceAtMost(OFFSET_MAX)
             if (abs(candidate - offset) > OFFSET_UPDATE_DELTA) {
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "Offset updated: $offset° → $candidate° (pose changed)")
-                }
+                FlickLog.d { "Offset updated: ${offset.round()}° → ${candidate.round()}° (pose changed)" }
                 offset = candidate
             }
         }
 
         // 7. Проверка жеста
-        // effectiveAngle = angleDeg - offset — угол от текущей позы.
-        // В альбомной ориентации offset больше (телефон горизонтальнее), поэтому
-        // жест требует большего абсолютного поворота (angleDeg = effectiveAngle + offset).
-        // Это by design: в альбомной жест срабатывает только при экране, параллельном полу,
-        // что физически несовместимо с просмотром видео/игрой. Детекция видео/игр не нужна.
         val effectiveAngle = angleDeg - offset
         val slowThr = minOf(slowAngleThreshold, 180f - offset - 10f)
-        val fastThr = minOf(slowThr + FAST_ANGLE_OFFSET, 180f - offset - 15f)  // ограничение сверху
+        val fastThr = minOf(slowThr + FAST_ANGLE_OFFSET, 180f - offset - 15f)
         val zDrop = 1f - nz
 
-        // 7a. Накапливаем peakSpeed только когда жест реально начался
-        // nz < 0.6 — телефон пошёл на опрокидывание, пик скорости ещё не потерян
+        // 7a. Накапливаем peakSpeed
         val gestureActive = effectiveAngle > slowThr * 0.5f && nz < 0.6f
         if (gestureActive) {
             peakSpeed = max(peakSpeed, speed)
@@ -275,13 +259,11 @@ class GestureDetector(private val context: Context) {
             peakSpeed = 0f
         }
 
-        // 7b. На старте жеста фиксируем isFast — иначе requiredHoldMs/requiredAngle
-        //     «скачут» между candidate и gesture (peakSpeed догоняет после старта).
+        // 7b. Фиксируем isFast
         val isFastNow = peakSpeed >= FAST_PEAK_SPEED
         if (gestureSinceMs == 0L) {
             gestureIsFast = isFastNow
         }
-        // Если жест уже идёт — gestureIsFast НЕ меняем (фиксация на старте).
 
         val requiredAngle = if (gestureIsFast) fastThr else slowThr
         val requiredHoldMs = if (gestureIsFast) FAST_HOLD_MS else SLOW_HOLD_MS
@@ -293,28 +275,29 @@ class GestureDetector(private val context: Context) {
         if (candidate) {
             if (gestureSinceMs == 0L) {
                 gestureSinceMs = now
-                gestureIsFast = isFastNow          // ← фиксируем здесь
+                gestureIsFast = isFastNow
                 resetCandidateSinceMs = 0L
-                if (BuildConfig.DEBUG && shouldLog()) {
-                    Log.d(TAG, "TWIST candidate (${if (gestureIsFast) "fast" else "slow"}): " +
-                            "angle=${"%.1f".format(angleDeg)}°, offset=${"%.1f".format(offset)}°, " +
-                            "effective=${"%.1f".format(effectiveAngle)}° (thr=$requiredAngle°), " +
-                            "peakSpeed=${"%.0f".format(peakSpeed)}°/s, zDrop=${"%.2f".format(zDrop)}")
+                if (shouldLog()) {
+                    FlickLog.d {
+                        "TWIST candidate (${if (gestureIsFast) "fast" else "slow"}): " +
+                                "angle=${angleDeg.round()}°, offset=${offset.round()}°, " +
+                                "effective=${effectiveAngle.round()}° (thr=$requiredAngle°), " +
+                                "peakSpeed=${peakSpeed.round(0)}°/s, zDrop=${zDrop.round(2)}"
+                    }
                 }
             } else if (now - gestureSinceMs >= requiredHoldMs) {
                 if (cooldownPassed()) {
-                    if (BuildConfig.DEBUG) {
-                        Log.d(TAG, "Gesture: TWIST (${if (gestureIsFast) "fast" else "slow"}), " +
-                                "angle=${"%.1f".format(angleDeg)}°, offset=${"%.1f".format(offset)}°, " +
-                                "effective=${"%.1f".format(effectiveAngle)}°, " +
-                                "peakSpeed=${"%.0f".format(peakSpeed)}°/s, " +
-                                "hold=${now - gestureSinceMs}ms, fixedFast=$gestureIsFast")
+                    FlickLog.d {
+                        "Gesture: TWIST (${if (gestureIsFast) "fast" else "slow"}), " +
+                                "angle=${angleDeg.round()}°, offset=${offset.round()}°, " +
+                                "effective=${effectiveAngle.round()}°, " +
+                                "peakSpeed=${peakSpeed.round(0)}°/s, " +
+                                "hold=${now - gestureSinceMs}ms, fixedFast=$gestureIsFast"
                     }
                     gestureSinceMs = 0L
                     gestureIsFast = false
                     resetCandidateSinceMs = 0L
                     peakSpeed = 0f
-                    // offset НЕ обнуляем — см. патч A
                     return "TWIST"
                 }
             }
@@ -323,10 +306,12 @@ class GestureDetector(private val context: Context) {
                 if (resetCandidateSinceMs == 0L) {
                     resetCandidateSinceMs = now
                 } else if (now - resetCandidateSinceMs >= RESET_GRACE_MS) {
-                    if (BuildConfig.DEBUG && shouldLog()) {
-                        Log.d(TAG, "TWIST cancelled: angle=${"%.1f".format(angleDeg)}°, " +
-                                "effective=${"%.1f".format(effectiveAngle)}°, speed=${"%.0f".format(speed)}°/s, " +
-                                "wasFast=$gestureIsFast")
+                    if (shouldLog()) {
+                        FlickLog.d {
+                            "TWIST cancelled: angle=${angleDeg.round()}°, " +
+                                    "effective=${effectiveAngle.round()}°, speed=${speed.round(0)}°/s, " +
+                                    "wasFast=$gestureIsFast"
+                        }
                     }
                     gestureSinceMs = 0L
                     gestureIsFast = false
@@ -356,7 +341,6 @@ class GestureDetector(private val context: Context) {
     }
 
     fun clear() {
-        // Гравитация и сырой вектор — сбрасываем: после SCREEN_OFF сэмплы устарели.
         gravX = 0f; gravY = 0f; gravZ = 0f
         gravInitialized = false
         prevRawNx = 0f; prevRawNy = 0f; prevRawNz = 1f
@@ -364,31 +348,22 @@ class GestureDetector(private val context: Context) {
         prevAngle = -1f
         prevTimestampNs = 0L
 
-        // Offset/поза — СОХРАНЯЕМ между SCREEN_OFF/ON:
-        // поза телефона не меняется, а перекалибровка (offsetPending) не успевает
-        // накопить 8 «стабильных» сэмплов сразу после разблокировки.
-        // offsetPending = true ставится в onScreenOn() — перекалибруем при возможности.
         offsetPending = true
         offsetStableCount = 0
         idleSinceMs = 0L
-        // offset, anglePokoy, pokoyInitialized — НЕ трогаем.
 
-        // Таймеры жеста — сбрасываем: жест не должен «переезжать» через SCREEN_OFF.
         gestureSinceMs = 0L
         gestureIsFast = false
         resetCandidateSinceMs = 0L
         peakSpeed = 0f
 
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "clear: gravity/gesture reset, offset kept=${"%.1f".format(offset)}°")
-        }
+        FlickLog.d { "clear: gravity/gesture reset, offset kept=${offset.round()}°" }
     }
 
     fun resetCooldown() {
         lastGestureTime = System.currentTimeMillis()
     }
 
-    /** Страховка при SCREEN_ON / перезапуске сервиса. */
     fun resetBaseFrozen() {
         clear()
     }

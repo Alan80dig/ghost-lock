@@ -8,12 +8,13 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -29,11 +30,20 @@ class LockService : Service(), SensorEventListener {
     private var justLocked = false
     private var screenOnTime = 0L
     private var lastGestureTime = 0L
+    
+     // Добавляем таймер для сброса justLocked
+    private val justLockedHandler = Handler(Looper.getMainLooper())
+    private val resetJustLockedRunnable = Runnable {
+        if (justLocked) {
+            justLocked = false
+            FlickLog.w { "justLocked timeout — force reset (SCREEN_OFF did not arrive)" }
+        }
+    }  
 
     companion object {
         const val CHANNEL_ID = "ghost_lock_service"
         const val NOTIFICATION_ID = 1
-        private const val DEBOUNCE_MS = 1500L
+        private const val DEBOUNCE_MS = 750L
 
         @Volatile
         private var instance: LockService? = null
@@ -60,36 +70,34 @@ class LockService : Service(), SensorEventListener {
     }
 
     override fun onCreate() {
-       super.onCreate()
-       instance = this
-       sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-       detector = GestureDetector(this)
+        super.onCreate()
+        instance = this
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        detector = GestureDetector(this)
 
-       registerScreenReceiver()
-       createNotificationChannel()
+        registerScreenReceiver()
+        createNotificationChannel()
 
-       val prefs = getSharedPreferences("ghost_prefs", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("ghost_prefs", Context.MODE_PRIVATE)
 
-       // Миграция: старый sensitivity_flip → sensitivity_twist (один раз)
-       if (!prefs.getBoolean("migrated_twist_v1", false)) {
-           val old = prefs.getInt("sensitivity_flip", 85)
-           prefs.edit()
-            .putInt("sensitivity_twist", old)
-            .putBoolean("migrated_twist_v1", true)
-            .apply()
-     }
+        if (!prefs.getBoolean("migrated_twist_v1", false)) {
+            val old = prefs.getInt("sensitivity_flip", 85)
+            prefs.edit()
+                .putInt("sensitivity_twist", old)
+                .putBoolean("migrated_twist_v1", true)
+                .apply()
+        }
 
-      // Миграция v2: сброс на 50 (новый дефолт, lerp(72,32))
-      if (!prefs.getBoolean("migrated_twist_v2", false)) {
-           prefs.edit()
-          .putInt("sensitivity_twist", 50)
-          .putBoolean("migrated_twist_v2", true)
-          .apply()
-      }
+        if (!prefs.getBoolean("migrated_twist_v2", false)) {
+            prefs.edit()
+                .putInt("sensitivity_twist", 50)
+                .putBoolean("migrated_twist_v2", true)
+                .apply()
+        }
 
-      val twistSensitivity = prefs.getInt("sensitivity_twist", 50)
-      detector.updateTwistSensitivity(twistSensitivity)
- }
+        val twistSensitivity = prefs.getInt("sensitivity_twist", 50)
+        detector.updateTwistSensitivity(twistSensitivity)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -127,13 +135,13 @@ class LockService : Service(), SensorEventListener {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        if (BuildConfig.DEBUG) Log.d("FlickLock", "SCREEN_OFF — stop listening, reset camera flag")
+                        FlickLog.d { "SCREEN_OFF — stop listening, reset camera flag" }
                         GhostAccessibilityService.resetCameraFlag()
                         justLocked = false
                         stopListening()
                     }
                     Intent.ACTION_SCREEN_ON -> {
-                        if (BuildConfig.DEBUG) Log.d("FlickLock", "SCREEN_ON — start sensors")
+                        FlickLog.d { "SCREEN_ON — start sensors" }
                         screenOnTime = System.currentTimeMillis()
                         if (!justLocked) startListening()
                     }
@@ -164,13 +172,11 @@ class LockService : Service(), SensorEventListener {
 
         if (accel == null) return
 
-        accel?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
-        }
+        sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME)
 
         detector.startCallMonitoring()
-        detector.resetCooldown()   // ← новый метод: lastGestureTime = now        
-        detector.onScreenOn() // калибрует offset при SCREEN_ON
+        detector.resetCooldown()
+        detector.onScreenOn()
         isListening = true
         justLocked = false
     }
@@ -178,10 +184,10 @@ class LockService : Service(), SensorEventListener {
     private fun stopListening() {
         sensorManager.unregisterListener(this)
         detector.stopCallMonitoring()
-        isListening = false                
+        isListening = false
         detector.clear()
     }
-    
+
     fun updateTwistSensitivity(level: Int) {
         detector.updateTwistSensitivity(level)
     }
@@ -197,36 +203,29 @@ class LockService : Service(), SensorEventListener {
     private var az = 0f
 
     override fun onSensorChanged(event: SensorEvent) {
-       if (!isListening) return
+        if (!isListening) return
 
         when (event.sensor.type) {
-           Sensor.TYPE_ACCELEROMETER -> {
-               ax = event.values[0]
-               ay = event.values[1]
-               az = event.values[2]
-               pitch = Math.toDegrees(atan2(ay.toDouble(), az.toDouble())).toFloat()
-               roll = Math.toDegrees(
-                   atan2(-ax.toDouble(), sqrt((ay * ay + az * az).toDouble()))
-               ).toFloat()
-           }
-           Sensor.TYPE_PROXIMITY -> {
-               isProximityNear = event.values[0] < 5f
-               return
-           }
-           else -> return
+            Sensor.TYPE_ACCELEROMETER -> {
+                ax = event.values[0]
+                ay = event.values[1]
+                az = event.values[2]
+                pitch = Math.toDegrees(atan2(ay.toDouble(), az.toDouble())).toFloat()
+                roll = Math.toDegrees(
+                    atan2(-ax.toDouble(), sqrt((ay * ay + az * az).toDouble()))
+                ).toFloat()
+            }
+            Sensor.TYPE_PROXIMITY -> {
+                isProximityNear = event.values[0] < 5f
+                return
+            }
+            else -> return
         }
 
         if (isProximityNear) return
         if (System.currentTimeMillis() - screenOnTime < 500) return
         if (justLocked) return
 
-        // TWIST работает только в портретной ориентации (кино/игры в альбомной — не блокируем)
-        // Жест работает в обеих ориентациях. В альбомной offset больше (телефон
-        // горизонтальнее), поэтому жест требует полного поворота экрана вниз
-        // (effectiveAngle = angleDeg - offset >= 98°), т.е. экран должен быть
-        // параллелен полу. Смотреть видео/играть в таком положении невозможно,
-        // поэтому жест не мешает кино/играм — детекция видео/игр не нужна.
-        // isPortrait оставлен для совместимости сигнатуры (не используется в детекторе).
         val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
         val now = System.currentTimeMillis()
@@ -246,23 +245,27 @@ class LockService : Service(), SensorEventListener {
 
         val accessibilityService = GhostAccessibilityService.getInstance()
         if (accessibilityService == null) {
-            Log.e("FlickLock", "Accessibility service not enabled — cannot lock")
-            return  // justLocked не ставим: сервис мёртв, попробуем позже
+            FlickLog.e({ "Accessibility service not enabled — cannot lock" })
+            return
         }
 
         val success = try {
             accessibilityService.lockScreen()
         } catch (e: Exception) {
-            Log.e("FlickLock", "lockScreen failed", e)
+            FlickLog.e({ "lockScreen failed" }, e)
             false
         }
 
         if (!success) {
-            Log.e("FlickLock", "lockScreen returned false — service may be dead")
-            return  // не ставим justLocked: блокировка не удалась
+            FlickLog.e({ "lockScreen returned false — service may be dead" })
+            return
         }
 
         justLocked = true
+
+        // Запускаем таймер: если через 3 секунды SCREEN_OFF не придет, сбросим флаг
+        justLockedHandler.removeCallbacks(resetJustLockedRunnable)
+        justLockedHandler.postDelayed(resetJustLockedRunnable, 3000L)
 
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -280,7 +283,7 @@ class LockService : Service(), SensorEventListener {
             }
         } catch (_: Exception) {}
 
-        if (BuildConfig.DEBUG) Log.d("FlickLock", "Lock via Accessibility: true")
+        FlickLog.d { "Lock via Accessibility: true" }
     }
 
     private fun createNotificationChannel() {
@@ -319,6 +322,7 @@ class LockService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         instance = null
+        justLockedHandler.removeCallbacks(resetJustLockedRunnable) 
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         stopListening()
         super.onDestroy()

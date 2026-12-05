@@ -4,13 +4,11 @@ import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
-import android.provider.Settings
 import android.text.TextUtils
-import android.util.Log
+import android.provider.Settings
 import android.widget.Button
 import androidx.appcompat.app.AppCompatActivity
 import androidx.viewpager2.widget.ViewPager2
@@ -74,12 +72,12 @@ class OnboardingActivity : AppCompatActivity() {
 
         // ===== Батарея =====
         btnBattery.setOnClickListener {
-            openBatterySettings()
+            SafeIntents.openBatterySettings(this)
         }
 
         // ===== Служба специальных возможностей =====
         btnAccessibility.setOnClickListener {
-            openAccessibilitySettings()
+            SafeIntents.openAccessibilitySettings(this)
         }
 
         // ===== НАЧАТЬ =====
@@ -109,44 +107,7 @@ class OnboardingActivity : AppCompatActivity() {
             .show()
     }
 
-    /**
-     * Прямой экран Accessibility.
-     */
-    private fun openAccessibilitySettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (e: Exception) {
-            Log.e("FlickLock", "Accessibility intent failed", e)
-            try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (e2: Exception) {
-                Log.e("FlickLock", "Settings intent failed", e2)
-            }
-        }
-    }
-
-    /**
-     * Батарея: прямой Intent + каскад fallback.
-     */
-    private fun openBatterySettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:$packageName")
-            })
-        } catch (e1: Exception) {
-            Log.e("FlickLock", "Battery intent 1 failed", e1)
-            try {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (e2: Exception) {
-                Log.e("FlickLock", "Battery intent 2 failed", e2)
-                try {
-                    startActivity(Intent(Settings.ACTION_SETTINGS))
-                } catch (e3: Exception) {
-                    Log.e("FlickLock", "Battery intent 3 failed", e3)
-                }
-            }
-        }
-    }
+       
 
     override fun onResume() {
         super.onResume()
@@ -190,7 +151,7 @@ class OnboardingActivity : AppCompatActivity() {
             }
             false
         } catch (e: Exception) {
-            Log.e("FlickLock", "isAccessibilityEnabled failed", e)
+            FlickLog.e({"isAccessibilityEnabled failed"}, e)
             false
         }
     }
