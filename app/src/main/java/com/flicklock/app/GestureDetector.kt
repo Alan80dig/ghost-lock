@@ -163,8 +163,7 @@ class GestureDetector(private val context: Context) {
 
         // 1. Low-pass фильтр
         if (!gravInitialized) {
-            // Инициализируемся любым первым сэмплом, даже если телефон движется.
-            // Фильтр низких частот быстро сгладит погрешность.
+            if (!isCleanGravity) return null 
             gravX = ax; gravY = ay; gravZ = az
             gravInitialized = true
             prevRawNx = ax / magnitude
