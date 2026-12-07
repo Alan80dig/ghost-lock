@@ -29,8 +29,7 @@ class GestureDetector(private val context: Context) {
         private const val POKOY_ALPHA = 0.02f
 
         // ===== Пороги жеста =====
-        private const val SLOW_ANGLE = 90f
-        private const val FAST_ANGLE_OFFSET = 10f
+        private const val SLOW_ANGLE = 90f        
         private const val MIN_Z_DROP = 0.60f
 
         // ===== Скорость =====
@@ -126,14 +125,21 @@ class GestureDetector(private val context: Context) {
     private var lastGestureTime = 0L
 
     // ===== Ползунок чувствительности =====
-    private var slowAngleThreshold = SLOW_ANGLE
-    private var fastAngleThreshold = SLOW_ANGLE + FAST_ANGLE_OFFSET
+    private var slowAngleThreshold = 90f
+    private var fastAngleOffset = 15f
 
     fun updateTwistSensitivity(level: Int) {
         val t = level.coerceIn(0, 100) / 100f
-        slowAngleThreshold = lerp(110f, 70f, t)
-        fastAngleThreshold = slowAngleThreshold + FAST_ANGLE_OFFSET
-        FlickLog.d { "Twist sensitivity: level=$level, slow=$slowAngleThreshold°, fast=$fastAngleThreshold°" }
+        
+        // Снизили пороги: от 100° на минимуме до 60° на максимуме
+        // (раньше было 110..70, из-за чего приходилось махать до пола)
+        slowAngleThreshold = lerp(100f, 60f, t)
+        
+        // Динамический зазор для быстрого жеста: от 15° до 25°
+        // На высокой чувствительности зазор больше, чтобы не было ложных
+        fastAngleOffset = lerp(15f, 25f, t)
+        
+        FlickLog.d ({ "Twist sensitivity: level=$level, slow=$slowAngleThreshold°, fastOffset=$fastAngleOffset°" })
     }
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
@@ -247,7 +253,8 @@ class GestureDetector(private val context: Context) {
         // 7. Проверка жеста
         val effectiveAngle = angleDeg - offset
         val slowThr = minOf(slowAngleThreshold, 180f - offset - 10f)
-        val fastThr = minOf(slowThr + FAST_ANGLE_OFFSET, 180f - offset - 15f)
+        // Используем динамический fastAngleOffset вместо константы
+        val fastThr = minOf(slowThr + fastAngleOffset, 180f - offset - 15f)
         val zDrop = 1f - nz
 
         // 7a. Накапливаем peakSpeed

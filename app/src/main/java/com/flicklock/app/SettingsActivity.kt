@@ -1,20 +1,19 @@
 package com.flicklock.app
 
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
-import android.provider.Settings
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.switchmaterial.SwitchMaterial
 
 class SettingsActivity : AppCompatActivity() {
 
-    private lateinit var switchService: Switch
-    private lateinit var switchBattery: Switch
-    private lateinit var tvStatus: TextView    
-    private lateinit var seekFlipSensitivity: SeekBar    
+    private lateinit var switchService: SwitchMaterial
+    private lateinit var switchBattery: SwitchMaterial
+    private lateinit var tvStatus: TextView
+    private lateinit var seekFlipSensitivity: SeekBar
     private lateinit var tvFlipSensitivity: TextView
     private lateinit var btnDone: Button
 
@@ -28,8 +27,8 @@ class SettingsActivity : AppCompatActivity() {
 
         switchService = findViewById(R.id.switchService)
         switchBattery = findViewById(R.id.switchBattery)
-        tvStatus = findViewById(R.id.tvStatus)        
-        seekFlipSensitivity = findViewById(R.id.seekFlipSensitivity)        
+        tvStatus = findViewById(R.id.tvStatus)
+        seekFlipSensitivity = findViewById(R.id.seekFlipSensitivity)
         tvFlipSensitivity = findViewById(R.id.tvFlipSensitivity)
         btnDone = findViewById(R.id.btnDone)
 
@@ -37,8 +36,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun setupUI() {
-        updateStatus()
-
+        // 1. Переключатель защиты
         val isServiceEnabled = prefs.getBoolean("service_enabled", true)
         switchService.isChecked = isServiceEnabled
         switchService.setOnCheckedChangeListener { _, isChecked ->
@@ -50,19 +48,15 @@ class SettingsActivity : AppCompatActivity() {
                 LockService.stoppedByUser = true
                 LockService.stop(this)
             }
-            updateStatus()
+            updateUI()
         }
 
-        switchBattery.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                requestBatteryOptimization()
-            } else {
-                openBatterySettings()
-            }
-        }        
+        // 2. Переключатель батареи (упрощенный, без рекурсии)
+        switchBattery.setOnCheckedChangeListener { _, _ ->
+            SafeIntents.openBatterySettings(this)
+        }
 
-        // ===== Ползунок «Поворот экраном вниз» =====
-        // Миграция v2 (дубль с LockService)
+        // 3. Ползунок чувствительности
         if (!prefs.getBoolean("migrated_twist_v2", false)) {
             prefs.edit()
                 .putInt("sensitivity_twist", 50)
@@ -85,36 +79,24 @@ class SettingsActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
+        // 4. Кнопка "Готово"
         btnDone.setOnClickListener {
             LockService.stoppedByUser = false
             LockService.startIfPermitted(this)
             finish()
         }
+
+        updateUI()
     }
 
     private fun isIgnoringBattery(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            pm.isIgnoringBatteryOptimizations(packageName)
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(packageName) ?: false
         } else true
     }
 
-    private fun requestBatteryOptimization() {
-        try {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        } catch (_: Exception) {
-            try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (_: Exception) {}
-        }
-    }
-
-    private fun openBatterySettings() {
-        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        startActivity(intent)
-    }
-
-    private fun updateStatus() {
+    private fun updateUI() {
         val batteryOptimized = isIgnoringBattery()
         val serviceEnabled = prefs.getBoolean("service_enabled", true)
 
@@ -125,17 +107,13 @@ class SettingsActivity : AppCompatActivity() {
 
         switchBattery.setOnCheckedChangeListener(null)
         switchBattery.isChecked = batteryOptimized
-        switchBattery.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                requestBatteryOptimization()
-            } else {
-                openBatterySettings()
-            }
+        switchBattery.setOnCheckedChangeListener { _, _ ->
+            SafeIntents.openBatterySettings(this)
         }
     }
 
     override fun onResume() {
         super.onResume()
-        updateStatus()
+        updateUI()
     }
 }

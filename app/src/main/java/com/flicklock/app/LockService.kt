@@ -8,10 +8,10 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.content.res.Configuration
-import android.os.Handler
-import android.os.Looper
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -30,20 +30,20 @@ class LockService : Service(), SensorEventListener {
     private var justLocked = false
     private var screenOnTime = 0L
     private var lastGestureTime = 0L
-    
-     // Добавляем таймер для сброса justLocked
+
+    // Добавляем таймер для сброса justLocked
     private val justLockedHandler = Handler(Looper.getMainLooper())
     private val resetJustLockedRunnable = Runnable {
         if (justLocked) {
             justLocked = false
             FlickLog.w { "justLocked timeout — force reset (SCREEN_OFF did not arrive)" }
         }
-    }  
+    }
 
     companion object {
         const val CHANNEL_ID = "ghost_lock_service"
         const val NOTIFICATION_ID = 1
-        private const val DEBOUNCE_MS = 750L
+        private const val DEBOUNCE_MS = 750L // ← изменено на 750
 
         @Volatile
         private var instance: LockService? = null
@@ -322,7 +322,7 @@ class LockService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         instance = null
-        justLockedHandler.removeCallbacks(resetJustLockedRunnable) 
+        justLockedHandler.removeCallbacks(resetJustLockedRunnable)
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         stopListening()
         super.onDestroy()
