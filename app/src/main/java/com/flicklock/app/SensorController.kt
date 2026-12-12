@@ -63,12 +63,14 @@ class SensorController(
                     FlickLog.d { "SCREEN_OFF — stop sensors" }
                     mainHandler.removeCallbacks(resetJustLockedRunnable)
                     GhostAccessibilityService.resetCameraFlag()
+                    GhostAccessibilityService.stopWatchdog()
                     justLocked = false
                     stopListening()
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     FlickLog.d { "SCREEN_ON — start sensors" }
                     screenOnTimeMs = SystemClock.elapsedRealtime()
+                    GhostAccessibilityService.startWatchdog()
                     if (!justLocked) startListening()
                 }
             }

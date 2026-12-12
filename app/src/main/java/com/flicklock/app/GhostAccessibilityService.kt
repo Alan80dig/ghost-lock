@@ -31,6 +31,22 @@ class GhostAccessibilityService : AccessibilityService() {
             isCameraOrGalleryActive = false
             isCameraInUse = false
         }
+
+        // Остановка watchdog при выключении экрана
+        fun stopWatchdog() {
+            instance?.watchdogHandler?.removeCallbacks(instance!!.watchdogRunnable)
+            FlickLog.d { "Watchdog stopped (screen off)" }
+        }
+
+        // Запуск watchdog при включении экрана
+        fun startWatchdog() {
+            instance?.let { service ->
+                service.watchdogHandler.removeCallbacks(service.watchdogRunnable)
+                service.watchdogHandler.postDelayed(service.watchdogRunnable, WATCHDOG_INTERVAL_MS)
+                FlickLog.d { "Watchdog started (screen on)" }
+            }
+
+        }
     }
 
     private lateinit var cameraManager: CameraManager
