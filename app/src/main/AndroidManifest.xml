@@ -32,6 +32,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:configChanges="orientation|screenSize"
                 android:value="FlickLock detects gestures to show screen overlay preventing accidental touches before system lock" />
         </service>
 

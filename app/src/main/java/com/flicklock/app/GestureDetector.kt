@@ -152,7 +152,6 @@ class GestureDetector(private val context: Context) {
     }
 
     fun onSensorChanged(
-        pitch: Float, roll: Float,
         ax: Float, ay: Float, az: Float,
         isPortrait: Boolean,
         timestampNs: Long = 0L

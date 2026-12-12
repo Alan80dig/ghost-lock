@@ -3,47 +3,18 @@ package com.flicklock.app
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.content.res.Configuration
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
-import kotlin.math.atan2
-import kotlin.math.sqrt
 
-class LockService : Service(), SensorEventListener {
+class LockService : Service() {
 
-    private lateinit var sensorManager: SensorManager
-    private lateinit var detector: GestureDetector
-    private lateinit var screenReceiver: BroadcastReceiver
-
-    private var isListening = false
-    private var isProximityNear = false
-    private var justLocked = false
-    private var screenOnTime = 0L
-    private var lastGestureTime = 0L
-
-    // Добавляем таймер для сброса justLocked
-    private val justLockedHandler = Handler(Looper.getMainLooper())
-    private val resetJustLockedRunnable = Runnable {
-        if (justLocked) {
-            justLocked = false
-            FlickLog.w { "justLocked timeout — force reset (SCREEN_OFF did not arrive)" }
-        }
-    }
+    private lateinit var sensorController: SensorController
 
     companion object {
         const val CHANNEL_ID = "ghost_lock_service"
         const val NOTIFICATION_ID = 1
-        private const val DEBOUNCE_MS = 750L // ← изменено на 750
 
         @Volatile
         private var instance: LockService? = null
@@ -72,31 +43,19 @@ class LockService : Service(), SensorEventListener {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        detector = GestureDetector(this)
-
-        registerScreenReceiver()
+        
         createNotificationChannel()
 
-        val prefs = getSharedPreferences("ghost_prefs", Context.MODE_PRIVATE)
-
-        if (!prefs.getBoolean("migrated_twist_v1", false)) {
-            val old = prefs.getInt("sensitivity_flip", 85)
-            prefs.edit()
-                .putInt("sensitivity_twist", old)
-                .putBoolean("migrated_twist_v1", true)
-                .apply()
+        // Инициализируем контроллер, передаем ему лямбду для блокировки
+        sensorController = SensorController(this) {
+            val accessibilityService = GhostAccessibilityService.getInstance()
+            if (accessibilityService == null) {
+                FlickLog.e({ "Accessibility service not enabled — cannot lock" })
+                false
+            } else {
+                accessibilityService.lockScreen()
+            }
         }
-
-        if (!prefs.getBoolean("migrated_twist_v2", false)) {
-            prefs.edit()
-                .putInt("sensitivity_twist", 50)
-                .putBoolean("migrated_twist_v2", true)
-                .apply()
-        }
-
-        val twistSensitivity = prefs.getInt("sensitivity_twist", 50)
-        detector.updateTwistSensitivity(twistSensitivity)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -113,178 +72,35 @@ class LockService : Service(), SensorEventListener {
         when (intent?.action) {
             "STOP_SERVICE" -> {
                 stoppedByUser = true
-                stopListening()
+                sensorController.stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
 
-        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        if (pm.isInteractive) {
-            screenOnTime = System.currentTimeMillis()
-            startListening()
+        // Запускаем контроллер, если он еще не запущен
+        if (!sensorControllerIsRunning()) {
+            sensorController.start()
         }
 
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    // Проверка, запущен ли контроллер (костыль, так как start() идемпотентен, но лучше не вызывать его зря)
+    private var isControllerStarted = false
+    private fun sensorControllerIsRunning(): Boolean = isControllerStarted
+    private fun markControllerStarted() { isControllerStarted = true }
 
-    private fun registerScreenReceiver() {
-        screenReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_SCREEN_OFF -> {
-                        FlickLog.d { "SCREEN_OFF — stop listening, reset camera flag" }
-                        GhostAccessibilityService.resetCameraFlag()
-                        justLocked = false
-                        stopListening()
-                    }
-                    Intent.ACTION_SCREEN_ON -> {
-                        FlickLog.d { "SCREEN_ON — start sensors" }
-                        screenOnTime = System.currentTimeMillis()
-                        if (!justLocked) startListening()
-                    }
-                }
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(screenReceiver, filter)
-        }
-    }
-
-    private fun startListening() {
-        if (isListening) return
-
-        val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        val proximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-
-        proximity?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
-        }
-
-        if (accel == null) return
-
-        sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME)
-
-        detector.startCallMonitoring()
-        detector.resetCooldown()
-        detector.onScreenOn()
-        isListening = true
-        justLocked = false
-    }
-
-    private fun stopListening() {
-        sensorManager.unregisterListener(this)
-        detector.stopCallMonitoring()
-        isListening = false
-        detector.clear()
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sensorController.updateOrientation(newConfig)
     }
 
     fun updateTwistSensitivity(level: Int) {
-        detector.updateTwistSensitivity(level)
+        sensorController.updateTwistSensitivity(level)
     }
 
-    fun resetLockState() {
-        justLocked = false
-    }
-
-    private var pitch = 0f
-    private var roll = 0f
-    private var ax = 0f
-    private var ay = 0f
-    private var az = 0f
-
-    override fun onSensorChanged(event: SensorEvent) {
-        if (!isListening) return
-
-        when (event.sensor.type) {
-            Sensor.TYPE_ACCELEROMETER -> {
-                ax = event.values[0]
-                ay = event.values[1]
-                az = event.values[2]
-                pitch = Math.toDegrees(atan2(ay.toDouble(), az.toDouble())).toFloat()
-                roll = Math.toDegrees(
-                    atan2(-ax.toDouble(), sqrt((ay * ay + az * az).toDouble()))
-                ).toFloat()
-            }
-            Sensor.TYPE_PROXIMITY -> {
-                isProximityNear = event.values[0] < 5f
-                return
-            }
-            else -> return
-        }
-
-        if (isProximityNear) return
-        if (System.currentTimeMillis() - screenOnTime < 500) return
-        if (justLocked) return
-
-        val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-
-        val now = System.currentTimeMillis()
-        if (now - lastGestureTime < DEBOUNCE_MS) return
-
-        val gesture = detector.onSensorChanged(pitch, roll, ax, ay, az, isPortrait, event.timestamp)
-        if (gesture != null) {
-            lastGestureTime = now
-            triggerLock()
-        }
-    }
-
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-
-    private fun triggerLock() {
-        if (justLocked) return
-
-        val accessibilityService = GhostAccessibilityService.getInstance()
-        if (accessibilityService == null) {
-            FlickLog.e({ "Accessibility service not enabled — cannot lock" })
-            return
-        }
-
-        val success = try {
-            accessibilityService.lockScreen()
-        } catch (e: Exception) {
-            FlickLog.e({ "lockScreen failed" }, e)
-            false
-        }
-
-        if (!success) {
-            FlickLog.e({ "lockScreen returned false — service may be dead" })
-            return
-        }
-
-        justLocked = true
-
-        // Запускаем таймер: если через 3 секунды SCREEN_OFF не придет, сбросим флаг
-        justLockedHandler.removeCallbacks(resetJustLockedRunnable)
-        justLockedHandler.postDelayed(resetJustLockedRunnable, 3000L)
-
-        try {
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val manager = getSystemService(VibratorManager::class.java)
-                manager.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(50)
-            }
-        } catch (_: Exception) {}
-
-        FlickLog.d { "Lock via Accessibility: true" }
-    }
+    override fun onBind(intent: Intent?): IBinder? = null
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -322,9 +138,7 @@ class LockService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         instance = null
-        justLockedHandler.removeCallbacks(resetJustLockedRunnable)
-        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
-        stopListening()
+        sensorController.stop()
         super.onDestroy()
     }
 }
