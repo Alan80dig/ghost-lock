@@ -3,13 +3,13 @@ package com.flicklock.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
+
 
 class ScreenStateReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (BuildConfig.DEBUG) Log.d("FlickLock", "ScreenStateReceiver: received action $action")
+        FlickLog.d { "ScreenStateReceiver: received action $action" }
 
         when (action) {
             Intent.ACTION_USER_PRESENT,
@@ -18,7 +18,7 @@ class ScreenStateReceiver : BroadcastReceiver() {
                     LockService.stoppedByUser = false
                     LockService.startIfPermitted(context)
                 } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) Log.e("FlickLock", "Не удалось запустить LockService из бродкаста $action", e)
+                    FlickLog.e({ "Не удалось запустить LockService из бродкаста $action" }, e)
                 }
             }
         }
