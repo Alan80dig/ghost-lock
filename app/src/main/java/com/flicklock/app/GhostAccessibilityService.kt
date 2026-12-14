@@ -12,10 +12,17 @@ class GhostAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val CAMERA_WATCHDOG_MS = 30_000L
-        private const val WATCHDOG_INTERVAL_MS = 5_000L
+        private const val WATCHDOG_INTERVAL_MS = 2_000L
 
         @Volatile
         private var instance: GhostAccessibilityService? = null
+
+         @Volatile
+        private var sensorController: SensorController? = null
+        
+        fun setSensorController(controller: SensorController?) {
+            sensorController = controller
+        }
 
         @Volatile
         var isCameraOrGalleryActive: Boolean = false
@@ -73,6 +80,8 @@ class GhostAccessibilityService : AccessibilityService() {
                 busyCameras.clear()
                 isCameraInUse = false
             }
+            // Проверяем датчики (Heartbeat)
+            sensorController?.ensureAlive()
             watchdogHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
         }
     }

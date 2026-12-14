@@ -56,6 +56,9 @@ class LockService : Service() {
                 accessibilityService.lockScreen()
             }
         }
+
+        // Связываем SensorController с GhostAccessibilityService для Heartbeat
+        GhostAccessibilityService.setSensorController(sensorController)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -139,6 +142,8 @@ class LockService : Service() {
     override fun onDestroy() {
         instance = null
         sensorController.stop()
+        //Отвязываем SensorController
+        GhostAccessibilityService.setSensorController(null)
         super.onDestroy()
     }
 }

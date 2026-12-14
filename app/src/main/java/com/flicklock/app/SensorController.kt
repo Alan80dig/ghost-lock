@@ -33,6 +33,8 @@ class SensorController(
 
     private var screenOnTimeMs = 0L
     private var lastGestureTimeMs = 0L
+    @Volatile
+    private var lastAccelEventTimeMs = 0L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val resetJustLockedRunnable = Runnable {
@@ -67,11 +69,25 @@ class SensorController(
                     justLocked = false
                     stopListening()
                 }
-                Intent.ACTION_SCREEN_ON -> {
+                 Intent.ACTION_SCREEN_ON -> {
                     FlickLog.d { "SCREEN_ON — start sensors" }
                     screenOnTimeMs = SystemClock.elapsedRealtime()
+                    
                     GhostAccessibilityService.startWatchdog()
+                    
                     if (!justLocked) startListening()
+                    
+                    // Контрольная проверка через 1 секунду
+                    // Если за это время не было событий от акселерометра — перезапускаем
+                    mainHandler.postDelayed({
+                        if (isListening) {
+                            val timeSinceLastEvent = SystemClock.elapsedRealtime() - lastAccelEventTimeMs
+                            if (lastAccelEventTimeMs < screenOnTimeMs && timeSinceLastEvent > 1000L) {
+                                FlickLog.w { "No sensor events 1s after SCREEN_ON! Force restart..." }
+                                ensureAlive()
+                            }
+                        }
+                    }, 1000L)
                 }
             }
         }
@@ -143,6 +159,8 @@ class SensorController(
         detector.onScreenOn()
         isListening = true
         justLocked = false
+        // Сбрасываем время последнего события
+        lastAccelEventTimeMs = SystemClock.elapsedRealtime()
     }
 
     private fun stopListening() {
@@ -151,6 +169,42 @@ class SensorController(
         detector.stopCallMonitoring()
         detector.clear()
         isListening = false
+    }
+
+    /**
+     * Вызывается из Watchdog (GhostAccessibilityService) раз в 2 секунды.
+     * Проверяет, не «залип» ли датчик (HAL-слой OEM).
+     */
+    fun ensureAlive() {
+        if (!isListening) return
+
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isInteractive) return // Экран выключен, не проверяем
+
+        val now = SystemClock.elapsedRealtime()
+        val timeSinceLastEvent = now - lastAccelEventTimeMs
+
+        // Если экран включен, а событий от акселерометра нет более 1.5 секунд —
+        // значит, HAL-слой «зажал» датчик. Перерегистрируем слушатель.
+        if (lastAccelEventTimeMs > 0L && timeSinceLastEvent > 1500L) {
+            FlickLog.w { "Sensor stuck! Last event was ${timeSinceLastEvent}ms ago. Re-registering..." }
+            
+            // Принудительно перезапускаем слушатель
+            sensorManager.unregisterListener(this)
+            isProximityNear = false // Сбрасываем на всякий случай
+            
+            val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            if (accel != null) {
+                sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME, sensorHandler)
+            }
+            val proximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+            if (proximity != null) {
+                sensorManager.registerListener(this, proximity, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+            }
+            
+            // Обновляем время, чтобы не спамить перезапусками
+            lastAccelEventTimeMs = now
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -170,6 +224,10 @@ class SensorController(
         val now = SystemClock.elapsedRealtime()
         if (now - screenOnTimeMs < 500L) return
         if (now - lastGestureTimeMs < DEBOUNCE_MS) return
+
+        // Обновляем время последнего события от акселерометра
+        lastAccelEventTimeMs = now
+        
 
         val gesture = detector.onSensorChanged(
             ax = event.values[0],
