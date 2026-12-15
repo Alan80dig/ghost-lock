@@ -12,15 +12,7 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
-    <Button
-        android:id="@+id/btnNext"
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:text="ДАЛЕЕ"
-        android:textColor="#0a0a0f"
-        android:backgroundTint="#00ff88"
-        android:layout_marginBottom="16dp" />
-
+    <!-- Кнопка настройки батареи (видна только на экране 1) -->
     <Button
         android:id="@+id/btnBattery"
         android:layout_width="match_parent"
@@ -28,8 +20,10 @@
         android:text="Настроить батарею"
         android:textColor="#00ff88"
         android:backgroundTint="#12121a"
-        android:layout_marginBottom="8dp" />
+        android:layout_marginBottom="8dp"
+        android:visibility="gone" />
 
+    <!-- Кнопка настройки Accessibility (видна только на экране 2) -->
     <Button
         android:id="@+id/btnAccessibility"
         android:layout_width="match_parent"
@@ -37,23 +31,46 @@
         android:text="Включить службу"
         android:textColor="#00ff88"
         android:backgroundTint="#12121a"
-        android:layout_marginBottom="8dp" />
+        android:layout_marginBottom="8dp"
+        android:visibility="gone" />
 
+    <!-- Подсказка для Android 13+ (видна только на экране 2) -->
     <TextView
+        android:id="@+id/tvAndroid13Hint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Настройки → Приложения → FlickLock → Специальные возможности → Включить"
-        android:textSize="11sp"
-        android:textColor="#666666"
+        android:text="На Android 13+ может потребоваться разрешить ограниченные настройки: Настройки → Приложения → FlickLock → Разрешить ограниченные настройки."
+        android:textSize="12sp"
+        android:textColor="#ffaa00"
         android:gravity="center"
-        android:layout_marginBottom="16dp" />
+        android:layout_marginBottom="16dp"
+        android:visibility="gone" />
 
-    <Button
-        android:id="@+id/btnStart"
+    <!-- Кнопки "Назад/Отмена" и "Далее" -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:text="НАЧАТЬ"
-        android:textColor="#0a0a0f"
-        android:backgroundTint="#00ff88" />
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="16dp">
+
+        <Button
+            android:id="@+id/btnCancel"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:text="ОТМЕНА"
+            android:textColor="#888888"
+            android:backgroundTint="#1a1a1a"
+            android:layout_marginEnd="8dp" />
+
+        <Button
+            android:id="@+id/btnNext"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:text="ДАЛЕЕ"
+            android:textColor="#0a0a0f"
+            android:backgroundTint="#00ff88" />
+    </LinearLayout>
 
 </LinearLayout>

@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="FlickLock"
         android:theme="@style/Theme.FlickLock">
@@ -29,11 +29,11 @@
         <service
             android:name=".LockService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse"
+            android:configChanges="orientation|screenSize">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:configChanges="orientation|screenSize"
-                android:value="FlickLock detects gestures to show screen overlay preventing accidental touches before system lock" />
+                android:value="FlickLock detects twist gesture to lock the screen via accessibility service" />
         </service>
 
         <receiver

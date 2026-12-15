@@ -7,9 +7,11 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
-import android.text.TextUtils
 import android.provider.Settings
+import android.text.TextUtils
+import android.view.View
 import android.widget.Button
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.viewpager2.widget.ViewPager2
 
@@ -17,9 +19,10 @@ class OnboardingActivity : AppCompatActivity() {
 
     private lateinit var viewPager: ViewPager2
     private lateinit var btnNext: Button
+    private lateinit var btnCancel: Button
     private lateinit var btnBattery: Button
     private lateinit var btnAccessibility: Button
-    private lateinit var btnStart: Button
+    private lateinit var tvAndroid13Hint: TextView
 
     private lateinit var adapter: OnboardingAdapter
 
@@ -42,20 +45,57 @@ class OnboardingActivity : AppCompatActivity() {
 
         viewPager = findViewById(R.id.viewPager)
         btnNext = findViewById(R.id.btnNext)
+        btnCancel = findViewById(R.id.btnCancel)
         btnBattery = findViewById(R.id.btnBattery)
         btnAccessibility = findViewById(R.id.btnAccessibility)
-        btnStart = findViewById(R.id.btnStart)
+        tvAndroid13Hint = findViewById(R.id.tvAndroid13Hint)
 
         adapter = OnboardingAdapter()
         viewPager.adapter = adapter
 
+        tvAndroid13Hint.visibility = View.GONE
+
         viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
-                btnNext.text = if (position == TOTAL_PAGES - 1) "ГОТОВО" else "ДАЛЕЕ"
+                when (position) {
+                    0 -> {
+                        btnCancel.visibility = View.VISIBLE
+                        btnCancel.text = "ОТМЕНА"
+                        btnBattery.visibility = View.GONE
+                        btnAccessibility.visibility = View.GONE
+                        tvAndroid13Hint.visibility = View.GONE
+                        btnNext.text = "ДАЛЕЕ"
+                    }
+                    1 -> {
+                        btnCancel.visibility = View.VISIBLE
+                        btnCancel.text = "НАЗАД"
+                        btnBattery.visibility = View.VISIBLE
+                        btnAccessibility.visibility = View.GONE
+                        tvAndroid13Hint.visibility = View.GONE
+                        btnNext.text = "ДАЛЕЕ"
+                    }
+                    2 -> {
+                        btnCancel.visibility = View.VISIBLE
+                        btnCancel.text = "НАЗАД"
+                        btnBattery.visibility = View.GONE
+                        btnAccessibility.visibility = View.VISIBLE
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            tvAndroid13Hint.visibility = View.VISIBLE
+                        }
+                        btnNext.text = "ДАЛЕЕ"
+                    }
+                    3 -> {
+                        btnCancel.visibility = View.GONE
+                        btnBattery.visibility = View.GONE
+                        btnAccessibility.visibility = View.GONE
+                        tvAndroid13Hint.visibility = View.GONE
+                        btnNext.text = "ОТКРЫТЬ НАСТРОЙКИ"
+                    }
+                }
             }
         })
 
-        // ===== ДАЛЕЕ / ГОТОВО =====
+        // ===== ДАЛЕЕ / ОТКРЫТЬ НАСТРОЙКИ =====
         btnNext.setOnClickListener {
             val current = viewPager.currentItem
             if (current < TOTAL_PAGES - 1) {
@@ -70,6 +110,14 @@ class OnboardingActivity : AppCompatActivity() {
             }
         }
 
+        // ===== ОТМЕНА / НАЗАД =====
+        btnCancel.setOnClickListener {
+            when (viewPager.currentItem) {
+                0 -> showExitDialog()
+                1, 2 -> viewPager.currentItem -= 1
+            }
+        }
+
         // ===== Батарея =====
         btnBattery.setOnClickListener {
             SafeIntents.openBatterySettings(this)
@@ -79,21 +127,20 @@ class OnboardingActivity : AppCompatActivity() {
         btnAccessibility.setOnClickListener {
             SafeIntents.openAccessibilitySettings(this)
         }
-
-        // ===== НАЧАТЬ =====
-        btnStart.setOnClickListener {
-            if (isBatteryOptimizationIgnored() && isAccessibilityEnabled()) {
-                onboardingPrefs.edit().putBoolean("has_onboarded", true).apply()
-                startMainFlow()
-            } else {
-                showMissingPermissionsDialog()
-            }
-        }
     }
 
-    /**
-     * Диалог с недостающими разрешениями.
-     */
+    private fun showExitDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Выйти?")
+            .setMessage("Приложение не будет настроено. Вы сможете вернуться и настроить его позже.")
+            .setPositiveButton("Выйти") { _, _ ->
+                LockService.stop(this)
+                finishAffinity()
+            }
+            .setNegativeButton("Остаться", null)
+            .show()
+    }
+
     private fun showMissingPermissionsDialog() {
         val missing = buildString {
             if (!isBatteryOptimizationIgnored()) append("• Настройка батареи\n")
@@ -107,16 +154,8 @@ class OnboardingActivity : AppCompatActivity() {
             .show()
     }
 
-       
-
     override fun onResume() {
         super.onResume()
-
-        if (isAccessibilityEnabled() && isBatteryOptimizationIgnored()) {
-            startMainFlow()
-            return
-        }
-
         updatePermissionsState()
     }
 
@@ -126,9 +165,6 @@ class OnboardingActivity : AppCompatActivity() {
 
         btnBattery.isEnabled = !isBatteryOk
         btnAccessibility.isEnabled = !isAccessibilityOk
-
-        // btnStart — всегда активна. Проверка внутри обработчика.
-        btnStart.isEnabled = true
 
         btnBattery.text = if (isBatteryOk) "✅ Батарея настроена" else "Настроить батарею"
         btnAccessibility.text = if (isAccessibilityOk) "✅ Служба включена" else "Включить службу"
@@ -151,7 +187,7 @@ class OnboardingActivity : AppCompatActivity() {
             }
             false
         } catch (e: Exception) {
-            FlickLog.e({"isAccessibilityEnabled failed"}, e)
+            FlickLog.e({ "isAccessibilityEnabled failed" }, e)
             false
         }
     }
