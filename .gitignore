@@ -1,12 +1,18 @@
-*.iml
-.gradle/
-/local.properties
-/.idea
-.DS_Store
-/build
-/app/build
-/captures
-.externalNativeBuild
-.cxx
-.bak
-local.properties
+# Kotlin
+.kotlin/
+
+# Logs
+*.log
+
+# APK / AAB
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Keystore (никогда не коммитить!)
+*.jks
+*.keystore
+
+# Generated
+output.json
