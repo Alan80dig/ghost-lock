@@ -3,6 +3,18 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+// Чтение local.properties (после plugins!)
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader("UTF-8") { reader ->
+        localProperties.load(reader)
+    }
+}
+
+def storePass = localProperties.getProperty("FLICKLOCK_STORE_PASSWORD") ?: ""
+def keyPass = localProperties.getProperty("FLICKLOCK_KEY_PASSWORD") ?: ""
+
 android {
     namespace 'com.flicklock.app'
     compileSdk 35
@@ -15,8 +27,18 @@ android {
         versionName "1.0.0"
     }
 
+    signingConfigs {
+        release {
+            storeFile file("../flicklock-release.jks")
+            storePassword storePass
+            keyAlias "flicklock"
+            keyPassword keyPass
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
